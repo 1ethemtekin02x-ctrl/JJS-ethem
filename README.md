@@ -1,7 +1,7 @@
 --========================================================
--- BLACKHAT HUB | THANOS SIMULATOR (LEFT SIDEBAR SCROLL UI)
+-- BLACKHAT HUB | THANOS SIMULATOR (1-25 SCALE + CLEAN CORE)
 -- Author: blackhat
--- Part 1 (Crystal Lock, World 5 Assist, Fly, ESP & Misc)
+-- Part 1 (Core Logic, Movement, Player TP, Hitbox & ESP)
 --========================================================
 
 local Players = game:GetService("Players")
@@ -21,24 +21,16 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local Camera = Workspace.CurrentCamera
 
 local MASK_ASSET_ID = "139474306115384"
-local ICON_ID = "rbxassetid://" .. MASK_ASSET_ID
-local ADMIN_ICON_ID = "rbxassetid://" .. MASK_ASSET_ID
-
---========================================================
--- THANOS SIMULATOR AYARLARI
---========================================================
 
 local Config = {
-	CrystalAssist = false,
-	CrystalAutoTP = true,
-	CrystalHitboxExpand = true,
-	CrystalAutoClick = true,
-	World5Assist = false,
 	Fly = false,
-	FlySpeed = 75,
+	FlySpeed = 3,          -- 1 - 25 arası (Infinite Yield tarzı seviye)
 	SpeedHack = false,
-	WalkSpeed = 48,
+	WalkSpeed = 3,         -- 1 - 25 arası
+	InfiniteJump = false,
 	Noclip = false,
+	AutoHit = false,
+	HitboxVisual = false,
 	PlayerESP = false,
 	AntiAFK = true
 }
@@ -47,14 +39,10 @@ local State = {
 	BodyGyro = nil,
 	BodyVelocity = nil,
 	ESPObjects = {},
-	LockedTarget = nil,
-	ExpandedParts = {},
+	HitboxBoxes = {},
+	TpIndex = 0,
 	LastClick = 0
 }
-
---========================================================
--- YARDIMCI FONKSİYONLAR
---========================================================
 
 local function GetChar()
 	local char = LocalPlayer.Character
@@ -73,16 +61,26 @@ local function ApplyImage(imgObject, assetIdStr)
 		pcall(function()
 			ContentProvider:PreloadAsync({imgObject})
 		end)
-		task.wait(0.8)
+		task.wait(0.75)
 		if imgObject.IsLoaded == false then
 			imgObject.Image = "rbxthumb://type=Asset&id=" .. cleanId .. "&w=420&h=420"
 		end
 	end)
 end
 
+local function GetWalkSpeedValue()
+	local lvl = math.clamp(tonumber(Config.WalkSpeed) or 1, 1, 25)
+	return 16 + ((lvl - 1) * 10) -- 1: 16, 3: 36, 10: 106, 25: 256
+end
+
+local function GetFlySpeedValue()
+	local lvl = math.clamp(tonumber(Config.FlySpeed) or 1, 1, 25)
+	return lvl * 16 -- 1: 16, 3: 48, 10: 160, 25: 400
+end
+
 local function SafeClick()
 	local now = os.clock()
-	if now - State.LastClick < 0.06 then return end
+	if now - State.LastClick < 0.08 then return end
 	State.LastClick = now
 
 	local vp = Camera.ViewportSize
@@ -103,10 +101,6 @@ local function SafeClick()
 	end)
 end
 
---========================================================
--- FLY SİSTEMİ
---========================================================
-
 local function StopFly()
 	if State.BodyGyro then pcall(function() State.BodyGyro:Destroy() end) State.BodyGyro = nil end
 	if State.BodyVelocity then pcall(function() State.BodyVelocity:Destroy() end) State.BodyVelocity = nil end
@@ -121,14 +115,14 @@ local function StartFly()
 	if hum then pcall(function() hum.PlatformStand = true end) end
 
 	local bg = Instance.new("BodyGyro")
-	bg.Name = "BlackhatThanosGyro"
+	bg.Name = "BlackhatFlyGyro"
 	bg.P = 9e4
 	bg.maxTorque = Vector3.new(9e9, 9e9, 9e9)
 	bg.cframe = hrp.CFrame
 	bg.Parent = hrp
 
 	local bv = Instance.new("BodyVelocity")
-	bv.Name = "BlackhatThanosVel"
+	bv.Name = "BlackhatFlyVel"
 	bv.velocity = Vector3.zero
 	bv.maxForce = Vector3.new(9e9, 9e9, 9e9)
 	bv.Parent = hrp
@@ -137,9 +131,56 @@ local function StartFly()
 	State.BodyVelocity = bv
 end
 
---========================================================
--- SPEED HACK, NOCLIP & FLY LOOP
---========================================================
+UserInputService.JumpRequest:Connect(function()
+	if not Config.InfiniteJump then return end
+	local _, _, hum = GetChar()
+	if hum and hum.Health > 0 then
+		pcall(function()
+			hum:ChangeState(Enum.HumanoidStateType.Jumping)
+		end)
+	end
+end)
+
+local function TeleportToNextPlayer()
+	local others = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and plr.Character then
+			local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+			if hrp and (not hum or hum.Health > 0) then
+				table.insert(others, {Player = plr, HRP = hrp})
+			end
+		end
+	end
+
+	if #others == 0 then
+		return false, "Oyuncu yok"
+	end
+
+	State.TpIndex += 1
+	if State.TpIndex > #others then
+		State.TpIndex = 1
+	end
+
+	local chosen = others[State.TpIndex]
+	local char, hrp = GetChar()
+	if not char or not hrp then return false, "Karakter yok" end
+
+	local targetPos = chosen.HRP.Position - (chosen.HRP.CFrame.LookVector * 4) + Vector3.new(0, 1, 0)
+	pcall(function()
+		local wasFly = Config.Fly
+		if wasFly then StopFly() end
+		char:PivotTo(CFrame.new(targetPos, chosen.HRP.Position))
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		if wasFly then
+			task.wait(0.04)
+			StartFly()
+		end
+	end)
+
+	return true, chosen.Player.DisplayName
+end
 
 RunService.Stepped:Connect(function()
 	local char, _, hum = GetChar()
@@ -154,8 +195,9 @@ RunService.Stepped:Connect(function()
 	end
 
 	if Config.SpeedHack and hum and hum.Health > 0 then
-		if hum.WalkSpeed ~= Config.WalkSpeed then
-			hum.WalkSpeed = Config.WalkSpeed
+		local ws = GetWalkSpeedValue()
+		if hum.WalkSpeed ~= ws then
+			hum.WalkSpeed = ws
 		end
 	end
 end)
@@ -170,45 +212,94 @@ RunService.Heartbeat:Connect(function()
 		end
 		if State.BodyGyro and State.BodyVelocity then
 			local camCF = Camera.CFrame
-			local flyDir = Vector3.zero
+			local dir = Vector3.zero
 
-			if UserInputService:IsKeyDown(Enum.KeyCode.W) then flyDir += camCF.LookVector end
-			if UserInputService:IsKeyDown(Enum.KeyCode.S) then flyDir -= camCF.LookVector end
-			if UserInputService:IsKeyDown(Enum.KeyCode.D) then flyDir += camCF.RightVector end
-			if UserInputService:IsKeyDown(Enum.KeyCode.A) then flyDir -= camCF.RightVector end
-			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then flyDir += Vector3.new(0, 1, 0) end
-			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then flyDir -= Vector3.new(0, 1, 0) end
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir += camCF.LookVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir -= camCF.LookVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir += camCF.RightVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir -= camCF.RightVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
+			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0, 1, 0) end
 
-			if flyDir.Magnitude == 0 and hum and hum.MoveDirection.Magnitude > 0 then
+			if dir.Magnitude == 0 and hum and hum.MoveDirection.Magnitude > 0 then
 				local flatLook = Vector3.new(camCF.LookVector.X, 0, camCF.LookVector.Z)
 				if flatLook.Magnitude > 0 then
 					flatLook = flatLook.Unit
 					local rightVec = flatLook:Cross(Vector3.new(0, 1, 0))
-					local forwardAmt = hum.MoveDirection:Dot(flatLook)
-					local rightAmt = hum.MoveDirection:Dot(rightVec)
-					flyDir = (flatLook * forwardAmt) + (rightVec * rightAmt) + Vector3.new(0, camCF.LookVector.Y * forwardAmt, 0)
+					local fAmt = hum.MoveDirection:Dot(flatLook)
+					local rAmt = hum.MoveDirection:Dot(rightVec)
+					dir = (flatLook * fAmt) + (rightVec * rAmt) + Vector3.new(0, camCF.LookVector.Y * fAmt, 0)
 				end
 			end
 
 			if hum and hum.Jump then
-				flyDir += Vector3.new(0, 1, 0)
+				dir += Vector3.new(0, 1, 0)
 			end
 
-			if flyDir.Magnitude > 0 then
-				flyDir = flyDir.Unit
+			if dir.Magnitude > 0 then
+				dir = dir.Unit
 			end
 
 			State.BodyGyro.cframe = CFrame.new(hrp.Position, hrp.Position + camCF.LookVector)
-			State.BodyVelocity.velocity = flyDir * Config.FlySpeed
+			State.BodyVelocity.velocity = dir * GetFlySpeedValue()
 		end
 	elseif State.BodyGyro or State.BodyVelocity then
 		StopFly()
 	end
 end)
 
---========================================================
--- PLAYER ESP
---========================================================
+local function ClearHitboxVisuals()
+	for part, box in pairs(State.HitboxBoxes) do
+		if box then pcall(function() box:Destroy() end) end
+		State.HitboxBoxes[part] = nil
+	end
+end
+
+local function IsHitboxPart(p)
+	if not p or not p:IsA("BasePart") or not p.Parent then return false end
+	local char = LocalPlayer.Character
+	if char and p:IsDescendantOf(char) then return false end
+	local n = string.lower(p.Name)
+	local pn = string.lower(p.Parent.Name)
+	if n == "humanoidrootpart" or string.find(n, "hitbox", 1, true)
+		or string.find(n, "crystal", 1, true) or string.find(n, "stone", 1, true)
+		or string.find(pn, "crystal", 1, true) or string.find(pn, "stone", 1, true) then
+		return true
+	end
+	return false
+end
+
+local function UpdateHitboxVisuals()
+	if not Config.HitboxVisual then
+		ClearHitboxVisuals()
+		return
+	end
+
+	local seen = {}
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if IsHitboxPart(desc) then
+			seen[desc] = true
+			if not State.HitboxBoxes[desc] then
+				local box = Instance.new("SelectionBox")
+				box.Name = "BlackhatHitboxBox"
+				box.Adornee = desc
+				box.Color3 = Color3.fromRGB(0, 255, 170)
+				box.LineThickness = 0.04
+				box.SurfaceTransparency = 0.85
+				box.SurfaceColor3 = Color3.fromRGB(0, 220, 140)
+				box.Parent = desc
+				State.HitboxBoxes[desc] = box
+			end
+		end
+	end
+
+	for part, box in pairs(State.HitboxBoxes) do
+		if not seen[part] or not part.Parent then
+			if box then pcall(function() box:Destroy() end) end
+			State.HitboxBoxes[part] = nil
+		end
+	end
+end
 
 local function ClearPlayerESP()
 	for plr, data in pairs(State.ESPObjects) do
@@ -293,311 +384,30 @@ local function UpdatePlayerESP()
 	end
 end
 
---========================================================
--- PARLAYAN TAŞ / KRİSTAL KİLİTLEME & VURMA SİSTEMİ
---========================================================
-
-local CrystalKeywords = {
-	"crystal", "stone", "gem", "shard", "core", "orb", "node",
-	"rock", "relic", "frost", "ice", "heart", "ymir", "eye", "brain",
-	"statue", "glow", "glowing", "boss", "target", "hp", "health", "break"
-}
-
-local function HasHealthOrDamageGui(obj)
-	for _, desc in ipairs(obj:GetDescendants()) do
-		if desc:IsA("TextLabel") or desc:IsA("TextButton") then
-			local txt = string.lower(desc.Text or "")
-			if tonumber(txt) or string.find(txt, "hp", 1, true) or string.find(txt, "/", 1, true) then
-				return true
-			end
-		end
-	end
-	return false
-end
-
-local function IsPotentialCrystalTarget(obj)
-	if not obj or not obj.Parent then return false end
-	local lower = string.lower(obj.Name)
-
-	if Players:GetPlayerFromCharacter(obj) or Players:GetPlayerFromCharacter(obj.Parent) then
-		return false
-	end
-
-	if obj:IsA("BasePart") then
-		if obj.Size.Magnitude > 220 or obj.Size.Magnitude < 1.2 then
-			return false
-		end
-
-		local matchesName = false
-		for _, kw in ipairs(CrystalKeywords) do
-			if string.find(lower, kw, 1, true) then
-				matchesName = true
-				break
-			end
-		end
-
-		local isGlowing = (
-			obj.Material == Enum.Material.Neon or
-			obj.Material == Enum.Material.Glass or
-			obj.Material == Enum.Material.ForceField
-		)
-		local hasInteract = (
-			obj:FindFirstChildOfClass("ClickDetector") or
-			obj:FindFirstChildOfClass("ProximityPrompt") or
-			obj:FindFirstChildOfClass("TouchTransmitter")
-		)
-
-		if matchesName or isGlowing or hasInteract or HasHealthOrDamageGui(obj) then
-			return true
-		end
-	elseif obj:IsA("Model") then
-		for _, kw in ipairs(CrystalKeywords) do
-			if string.find(lower, kw, 1, true) then
-				return true
-			end
-		end
-		if HasHealthOrDamageGui(obj) then
-			return true
-		end
-	end
-
-	return false
-end
-
-local function GetTargetPart(obj)
-	if not obj then return nil end
-	if obj:IsA("BasePart") then return obj end
-	if obj:IsA("Model") then
-		local bestPart = obj.PrimaryPart
-		local bestScore = -1
-		for _, p in ipairs(obj:GetDescendants()) do
-			if p:IsA("BasePart") then
-				local score = p.Size.Magnitude
-				if p.Material == Enum.Material.Neon then score += 25 end
-				if p:FindFirstChildOfClass("TouchTransmitter") then score += 15 end
-				if score > bestScore then
-					bestScore = score
-					bestPart = p
-				end
-			end
-		end
-		return bestPart or obj:FindFirstChildWhichIsA("BasePart", true)
-	end
-	return nil
-end
-
-local function RestoreExpandedParts()
-	for part, orig in pairs(State.ExpandedParts) do
-		if part and part.Parent then
-			pcall(function()
-				part.Size = orig.Size
-				part.Transparency = orig.Transparency
-			end)
-		end
-	end
-	State.ExpandedParts = {}
-end
-
-local function ExpandPartHitbox(part)
-	if not part or not part:IsA("BasePart") or State.ExpandedParts[part] then return end
-	if part.Size.Magnitude > 65 then return end
-	pcall(function()
-		State.ExpandedParts[part] = {
-			Size = part.Size,
-			Transparency = part.Transparency
-		}
-		part.Size = Vector3.new(
-			math.clamp(part.Size.X * 2.8, 10, 30),
-			math.clamp(part.Size.Y * 2.8, 10, 30),
-			math.clamp(part.Size.Z * 2.8, 10, 30)
-		)
-		part.Transparency = math.min(part.Transparency, 0.45)
-	end)
-end
-
-local function FindCrystalTargets()
-	local _, hrp = GetChar()
-	local origin = hrp and hrp.Position or Camera.CFrame.Position
-	local list = {}
-	local seen = {}
-
-	for _, desc in ipairs(Workspace:GetDescendants()) do
-		if not seen[desc] and IsPotentialCrystalTarget(desc) then
-			local part = GetTargetPart(desc)
-			if part and part.Parent and not seen[part] then
-				seen[desc] = true
-				seen[part] = true
-				local dist = (part.Position - origin).Magnitude
-				if dist < 260 then
-					table.insert(list, {Object = desc, Part = part, Dist = dist})
-				end
-			end
-		end
-	end
-
-	table.sort(list, function(a, b)
-		return a.Dist < b.Dist
-	end)
-
-	return list
-end
-
-local function TriggerTargetInteractions(obj, part, hrp)
-	local cd = (obj and obj:FindFirstChildOfClass("ClickDetector")) or (part and part:FindFirstChildOfClass("ClickDetector"))
-	if cd and fireclickdetector then
-		pcall(function() fireclickdetector(cd) end)
-	end
-
-	local pp = (obj and obj:FindFirstChildOfClass("ProximityPrompt")) or (part and part:FindFirstChildOfClass("ProximityPrompt"))
-	if pp and fireproximityprompt then
-		pcall(function() fireproximityprompt(pp) end)
-	end
-
-	if part and hrp and firetouchinterest then
-		pcall(function()
-			firetouchinterest(hrp, part, 0)
-			task.wait(0.02)
-			firetouchinterest(hrp, part, 1)
-		end)
-	end
-
-	local char = LocalPlayer.Character
-	if char then
-		for _, item in ipairs(char:GetChildren()) do
-			if item:IsA("Tool") then
-				pcall(function() item:Activate() end)
-			end
-		end
-		local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-		if backpack and not char:FindFirstChildOfClass("Tool") then
-			local firstTool = backpack:FindFirstChildOfClass("Tool")
-			if firstTool then
-				pcall(function() firstTool.Parent = char end)
-			end
-		end
-	end
-
-	if Config.CrystalAutoClick then
-		SafeClick()
-	end
-end
-
-local function StepCrystalAssist()
-	if not Config.CrystalAssist then
-		State.LockedTarget = nil
-		RestoreExpandedParts()
-		return
-	end
-
-	local targets = FindCrystalTargets()
-	if #targets == 0 then
-		State.LockedTarget = nil
-		return
-	end
-
-	local chosen = nil
-	if State.LockedTarget and State.LockedTarget.Part and State.LockedTarget.Part.Parent then
-		for _, item in ipairs(targets) do
-			if item.Part == State.LockedTarget.Part and item.Dist < 140 then
-				chosen = item
-				break
-			end
-		end
-	end
-
-	if not chosen then
-		chosen = targets[1]
-		State.LockedTarget = chosen
-	end
-
-	local part = chosen and chosen.Part
-	if not part or not part.Parent then
-		State.LockedTarget = nil
-		return
-	end
-
-	if Config.CrystalHitboxExpand then
-		ExpandPartHitbox(part)
-	end
-
-	local char, hrp = GetChar()
-	if char and hrp then
-		if Config.CrystalAutoTP then
-			local frontPos = part.Position + (part.CFrame.LookVector * 4.5) + Vector3.new(0, 1.0, 0)
-			pcall(function()
-				char:PivotTo(CFrame.new(frontPos, part.Position))
-				hrp.AssemblyLinearVelocity = Vector3.zero
-			end)
-		end
-
-		pcall(function()
-			Camera.CFrame = CFrame.new(Camera.CFrame.Position, part.Position)
-		end)
-	end
-
-	TriggerTargetInteractions(chosen.Object, part, hrp)
-end
-
---========================================================
--- WORLD 5 / KARLI BÖLGE YARDIMCISI
---========================================================
-
-local function StepWorld5Assist()
-	if not Config.World5Assist then return end
-	local char, hrp = GetChar()
-	if not char or not hrp then return end
-
-	local aiFolder = Workspace:FindFirstChild("AI") or Workspace
-	local closestNPC = nil
-	local bestDist = math.huge
-
-	for _, model in ipairs(aiFolder:GetChildren()) do
-		if model:IsA("Model") and not Players:GetPlayerFromCharacter(model) then
-			local hum = model:FindFirstChildOfClass("Humanoid")
-			local mHRP = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-			if hum and hum.Health > 0 and mHRP then
-				local d = (mHRP.Position - hrp.Position).Magnitude
-				if d < bestDist then
-					bestDist = d
-					closestNPC = {Model = model, HRP = mHRP, Hum = hum}
-				end
-			end
-		end
-	end
-
-	if closestNPC and closestNPC.HRP then
-		pcall(function()
-			local targetCF = CFrame.new(closestNPC.HRP.Position - Vector3.new(0, 0, 5), closestNPC.HRP.Position)
-			char:PivotTo(targetCF)
-			hrp.AssemblyLinearVelocity = Vector3.zero
-		end)
-		local tool = char:FindFirstChildOfClass("Tool")
-		if tool then pcall(function() tool:Activate() end) end
-		SafeClick()
-	end
-end
-
---========================================================
--- ARKA PLAN DÖNGÜLERİ
---========================================================
-
 task.spawn(function()
-	while task.wait(0.25) do
-		if Config.PlayerESP then
-			pcall(UpdatePlayerESP)
-		elseif next(State.ESPObjects) ~= nil then
-			pcall(ClearPlayerESP)
+	while task.wait(0.14) do
+		if Config.AutoHit then
+			local char = LocalPlayer.Character
+			if char then
+				local tool = char:FindFirstChildOfClass("Tool")
+				if tool then pcall(function() tool:Activate() end) end
+			end
+			SafeClick()
 		end
 	end
 end)
 
 task.spawn(function()
-	while task.wait(0.12) do
-		if Config.CrystalAssist then
-			pcall(StepCrystalAssist)
+	while task.wait(0.30) do
+		if Config.PlayerESP then
+			pcall(UpdatePlayerESP)
+		elseif next(State.ESPObjects) ~= nil then
+			pcall(ClearPlayerESP)
 		end
-		if Config.World5Assist then
-			pcall(StepWorld5Assist)
+		if Config.HitboxVisual then
+			pcall(UpdateHitboxVisuals)
+		elseif next(State.HitboxBoxes) ~= nil then
+			pcall(ClearHitboxVisuals)
 		end
 	end
 end)
@@ -615,13 +425,12 @@ end)
 
 LocalPlayer.CharacterAdded:Connect(function()
 	StopFly()
-	State.LockedTarget = nil
-	State.ExpandedParts = {}
+	ClearHitboxVisuals()
 end)
 --========================================================
--- BLACKHAT HUB | THANOS SIMULATOR (LEFT SIDEBAR SCROLL UI)
+-- BLACKHAT HUB | THANOS SIMULATOR (1-25 SCALE + CLEAN UI)
 -- Author: blackhat
--- Part 2 (Large Scrollable Menu, Tabs on Left)
+-- Part 2 (Left Sidebar Scrollable Menu)
 --========================================================
 
 local old = PlayerGui:FindFirstChild("BLACKHAT_THANOS_UI")
@@ -634,7 +443,6 @@ ScreenGui.IgnoreGuiInset = true
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = PlayerGui
 
--- Büyük Ana Pencere
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
 MainFrame.Size = UDim2.fromOffset(470, 340)
@@ -651,7 +459,6 @@ MainStroke.Thickness = 1.6
 MainStroke.Transparency = 0.25
 MainStroke.Parent = MainFrame
 
--- Üst Bar
 local TopBar = Instance.new("Frame")
 TopBar.Size = UDim2.new(1, 0, 0, 52)
 TopBar.BackgroundColor3 = Color3.fromRGB(26, 29, 39)
@@ -685,7 +492,7 @@ local TopSub = Instance.new("TextLabel")
 TopSub.Size = UDim2.new(1, -120, 0, 14)
 TopSub.Position = UDim2.fromOffset(57, 29)
 TopSub.BackgroundTransparency = 1
-TopSub.Text = "Crystal Lock • World 5 & Movement"
+TopSub.Text = "1-25 Speed/Fly • Player TP • Hitbox"
 TopSub.TextColor3 = Color3.fromRGB(160, 168, 188)
 TopSub.TextSize = 10
 TopSub.Font = Enum.Font.GothamMedium
@@ -703,7 +510,6 @@ MinimizeBtn.Font = Enum.Font.GothamBold
 MinimizeBtn.Parent = TopBar
 Instance.new("UICorner", MinimizeBtn).CornerRadius = UDim.new(0, 8)
 
--- Tekrar Açma Butonu
 local OpenBtn = Instance.new("ImageButton")
 OpenBtn.Size = UDim2.fromOffset(56, 56)
 OpenBtn.Position = UDim2.new(0, 14, 0.5, -28)
@@ -737,7 +543,6 @@ OpenBtn.MouseButton1Click:Connect(function()
 	OpenBtn.Visible = false
 end)
 
--- Sürükleme Desteği
 do
 	local dragging, dragStart, startPos
 	TopBar.InputBegan:Connect(function(input)
@@ -758,7 +563,6 @@ do
 	end)
 end
 
--- SOL MENÜ (Sekmeler Solda)
 local LeftSidebar = Instance.new("Frame")
 LeftSidebar.Name = "LeftSidebar"
 LeftSidebar.Size = UDim2.new(0, 128, 1, -64)
@@ -779,7 +583,6 @@ SidePad.PaddingLeft = UDim.new(0, 8)
 SidePad.PaddingRight = UDim.new(0, 8)
 SidePad.Parent = LeftSidebar
 
--- SAĞ KAYDIRILABİLİR İÇERİK ALANI
 local ContentHolder = Instance.new("Frame")
 ContentHolder.Size = UDim2.new(1, -154, 1, -64)
 ContentHolder.Position = UDim2.fromOffset(144, 58)
@@ -871,7 +674,25 @@ local function MakeToggle(parent, text, initialOn, callback)
 	return btn
 end
 
-local function MakeStep(parent, label, getVal, step, minV, maxV, onChange)
+local function MakeActionButton(parent, text, onClick)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 42)
+	btn.BackgroundColor3 = Color3.fromRGB(42, 48, 66)
+	btn.BorderSizePixel = 0
+	btn.Text = text
+	btn.TextColor3 = Color3.new(1, 1, 1)
+	btn.TextSize = 12
+	btn.Font = Enum.Font.GothamBold
+	btn.Parent = parent
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+
+	btn.MouseButton1Click:Connect(function()
+		onClick(btn)
+	end)
+	return btn
+end
+
+local function MakeStep1To25(parent, label, getVal, onChange)
 	local box = Instance.new("Frame")
 	box.Size = UDim2.new(1, 0, 0, 42)
 	box.BackgroundColor3 = Color3.fromRGB(30, 34, 45)
@@ -883,7 +704,7 @@ local function MakeStep(parent, label, getVal, step, minV, maxV, onChange)
 	txt.Size = UDim2.new(1, -96, 1, 0)
 	txt.Position = UDim2.fromOffset(12, 0)
 	txt.BackgroundTransparency = 1
-	txt.Text = label .. ": " .. tostring(getVal())
+	txt.Text = label .. ": " .. tostring(getVal()) .. " / 25"
 	txt.TextColor3 = Color3.fromRGB(235, 238, 246)
 	txt.TextSize = 12
 	txt.Font = Enum.Font.GothamBold
@@ -913,83 +734,78 @@ local function MakeStep(parent, label, getVal, step, minV, maxV, onChange)
 	Instance.new("UICorner", minus).CornerRadius = UDim.new(0, 6)
 
 	plus.MouseButton1Click:Connect(function()
-		local nv = math.clamp(getVal() + step, minV, maxV)
+		local nv = math.clamp(getVal() + 1, 1, 25)
 		onChange(nv)
-		txt.Text = label .. ": " .. tostring(nv)
+		txt.Text = label .. ": " .. tostring(nv) .. " / 25"
 	end)
 
 	minus.MouseButton1Click:Connect(function()
-		local nv = math.clamp(getVal() - step, minV, maxV)
+		local nv = math.clamp(getVal() - 1, 1, 25)
 		onChange(nv)
-		txt.Text = label .. ": " .. tostring(nv)
+		txt.Text = label .. ": " .. tostring(nv) .. " / 25"
 	end)
 end
 
--- Sekmeler (Sol Tarafta)
-local SnowTab = CreateSideTab("Snow", "Snow / Stone")
 local MoveTab = CreateSideTab("Move", "Move")
-local MiscTab = CreateSideTab("Misc", "ESP / Misc")
+local TpTab = CreateSideTab("TP", "Player TP")
+local VisualTab = CreateSideTab("Visual", "Visual")
 
--- SNOW / STONE ÖZELLİKLERİ
-MakeToggle(SnowTab, "Crystal Hit Assist", Config.CrystalAssist, function(v)
-	Config.CrystalAssist = v
-	if not v then
-		State.LockedTarget = nil
-		RestoreExpandedParts()
-	end
-end)
-
-MakeToggle(SnowTab, "Crystal Auto TP", Config.CrystalAutoTP, function(v)
-	Config.CrystalAutoTP = v
-end)
-
-MakeToggle(SnowTab, "Crystal Hitbox Expand", Config.CrystalHitboxExpand, function(v)
-	Config.CrystalHitboxExpand = v
-	if not v then RestoreExpandedParts() end
-end)
-
-MakeToggle(SnowTab, "Crystal Auto Click", Config.CrystalAutoClick, function(v)
-	Config.CrystalAutoClick = v
-end)
-
-MakeToggle(SnowTab, "World 5 Auto Assist", Config.World5Assist, function(v)
-	Config.World5Assist = v
-end)
-
--- MOVE ÖZELLİKLERİ
 MakeToggle(MoveTab, "Fly", Config.Fly, function(v)
 	Config.Fly = v
 	if v then StartFly() else StopFly() end
 end)
 
-MakeStep(MoveTab, "Fly Speed", function() return Config.FlySpeed end, 15, 15, 250, function(v)
+MakeStep1To25(MoveTab, "Fly Speed", function() return Config.FlySpeed end, function(v)
 	Config.FlySpeed = v
 end)
 
 MakeToggle(MoveTab, "Speed Hack", Config.SpeedHack, function(v)
 	Config.SpeedHack = v
 	local _, _, hum = GetChar()
-	if hum then hum.WalkSpeed = v and Config.WalkSpeed or 16 end
+	if hum then hum.WalkSpeed = v and GetWalkSpeedValue() or 16 end
 end)
 
-MakeStep(MoveTab, "Walk Speed", function() return Config.WalkSpeed end, 8, 16, 200, function(v)
+MakeStep1To25(MoveTab, "Walk Speed", function() return Config.WalkSpeed end, function(v)
 	Config.WalkSpeed = v
+	if Config.SpeedHack then
+		local _, _, hum = GetChar()
+		if hum then hum.WalkSpeed = GetWalkSpeedValue() end
+	end
+end)
+
+MakeToggle(MoveTab, "Infinite Jump", Config.InfiniteJump, function(v)
+	Config.InfiniteJump = v
 end)
 
 MakeToggle(MoveTab, "Noclip", Config.Noclip, function(v)
 	Config.Noclip = v
 end)
 
--- ESP / MISC ÖZELLİKLERİ
-MakeToggle(MiscTab, "Player ESP", Config.PlayerESP, function(v)
+MakeActionButton(TpTab, "TP to Next Player", function(btn)
+	local ok, info = TeleportToNextPlayer()
+	btn.Text = ok and ("TP: " .. info) or info
+	task.delay(1.2, function()
+		if btn and btn.Parent then btn.Text = "TP to Next Player" end
+	end)
+end)
+
+MakeToggle(VisualTab, "Hitbox Visualizer", Config.HitboxVisual, function(v)
+	Config.HitboxVisual = v
+	if v then UpdateHitboxVisuals() else ClearHitboxVisuals() end
+end)
+
+MakeToggle(VisualTab, "Player ESP", Config.PlayerESP, function(v)
 	Config.PlayerESP = v
 	if v then UpdatePlayerESP() else ClearPlayerESP() end
 end)
 
-MakeToggle(MiscTab, "Anti AFK", Config.AntiAFK, function(v)
+MakeToggle(VisualTab, "Auto Click / Hit", Config.AutoHit, function(v)
+	Config.AutoHit = v
+end)
+
+MakeToggle(VisualTab, "Anti AFK", Config.AntiAFK, function(v)
 	Config.AntiAFK = v
 end)
 
-SelectTab("Snow")
-print("[Blackhat Hub] Thanos Simulator Left-Sidebar Scroll UI Loaded!")
-
+SelectTab("Move")
+print("[Blackhat Hub] 1-25 Scale + Player TP + Hitbox Loaded!")
