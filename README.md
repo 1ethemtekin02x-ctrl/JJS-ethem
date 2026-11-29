@@ -1,38 +1,45 @@
 --========================================================
--- BLACKHAT HUB | THANOS SIMULATOR (PAGED UI + ADMIN BADGE)
+-- BLACKHAT HUB | THANOS SIMULATOR (LEFT SIDEBAR SCROLL UI)
 -- Author: blackhat
--- Part 1 (Glowing Crystal Lock & Hit Fix)
+-- Part 1 (Crystal Lock, World 5 Assist, Fly, ESP & Misc)
 --========================================================
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local VirtualUser = game:GetService("VirtualUser")
+local ContentProvider = game:GetService("ContentProvider")
 local Workspace = game:GetService("Workspace")
+
+local VirtualInputManager = nil
+pcall(function()
+	VirtualInputManager = game:GetService("VirtualInputManager")
+end)
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local Camera = Workspace.CurrentCamera
 
-local ICON_ID = "rbxthumb://type=Asset&id=139474306115384&w=150&h=150"
-local ADMIN_ICON_ID = "rbxassetid://139474306115384"
+local MASK_ASSET_ID = "139474306115384"
+local ICON_ID = "rbxassetid://" .. MASK_ASSET_ID
+local ADMIN_ICON_ID = "rbxassetid://" .. MASK_ASSET_ID
 
 --========================================================
--- AYARLAR & DURUMLAR
+-- THANOS SIMULATOR AYARLARI
 --========================================================
 
 local Config = {
+	CrystalAssist = false,
+	CrystalAutoTP = true,
+	CrystalHitboxExpand = true,
+	CrystalAutoClick = true,
+	World5Assist = false,
 	Fly = false,
 	FlySpeed = 75,
 	SpeedHack = false,
 	WalkSpeed = 48,
 	Noclip = false,
 	PlayerESP = false,
-	CrystalAssist = false,
-	CrystalAutoTP = true,
-	CrystalHitboxExpand = true,
-	CrystalAutoClick = true,
-	World5Assist = false,
 	AntiAFK = true
 }
 
@@ -40,14 +47,13 @@ local State = {
 	BodyGyro = nil,
 	BodyVelocity = nil,
 	ESPObjects = {},
-	CrystalIndex = 0,
 	LockedTarget = nil,
 	ExpandedParts = {},
 	LastClick = 0
 }
 
 --========================================================
--- KARAKTER & YARDIMCI FONKSİYONLAR
+-- YARDIMCI FONKSİYONLAR
 --========================================================
 
 local function GetChar()
@@ -58,13 +64,42 @@ local function GetChar()
 	return char, hrp, hum
 end
 
+local function ApplyImage(imgObject, assetIdStr)
+	if not imgObject then return end
+	local cleanId = tostring(assetIdStr or MASK_ASSET_ID):gsub("%D", "")
+	if cleanId == "" then cleanId = MASK_ASSET_ID end
+	imgObject.Image = "rbxassetid://" .. cleanId
+	task.spawn(function()
+		pcall(function()
+			ContentProvider:PreloadAsync({imgObject})
+		end)
+		task.wait(0.8)
+		if imgObject.IsLoaded == false then
+			imgObject.Image = "rbxthumb://type=Asset&id=" .. cleanId .. "&w=420&h=420"
+		end
+	end)
+end
+
 local function SafeClick()
 	local now = os.clock()
 	if now - State.LastClick < 0.06 then return end
 	State.LastClick = now
+
+	local vp = Camera.ViewportSize
+	local px = vp.X * 0.68
+	local py = vp.Y * 0.58
+
+	if VirtualInputManager then
+		pcall(function()
+			VirtualInputManager:SendMouseButtonEvent(px, py, 0, true, game, 1)
+			task.wait(0.02)
+			VirtualInputManager:SendMouseButtonEvent(px, py, 0, false, game, 1)
+		end)
+	end
+
 	pcall(function()
 		VirtualUser:CaptureController()
-		VirtualUser:ClickButton1(Vector2.new(Camera.ViewportSize.X * 0.65, Camera.ViewportSize.Y * 0.5))
+		VirtualUser:ClickButton1(Vector2.new(px, py))
 	end)
 end
 
@@ -83,18 +118,17 @@ local function StartFly()
 	StopFly()
 	local _, hrp, hum = GetChar()
 	if not hrp then return end
-
 	if hum then pcall(function() hum.PlatformStand = true end) end
 
 	local bg = Instance.new("BodyGyro")
-	bg.Name = "BlackhatFlyGyro"
+	bg.Name = "BlackhatThanosGyro"
 	bg.P = 9e4
 	bg.maxTorque = Vector3.new(9e9, 9e9, 9e9)
 	bg.cframe = hrp.CFrame
 	bg.Parent = hrp
 
 	local bv = Instance.new("BodyVelocity")
-	bv.Name = "BlackhatFlyVel"
+	bv.Name = "BlackhatThanosVel"
 	bv.velocity = Vector3.zero
 	bv.maxForce = Vector3.new(9e9, 9e9, 9e9)
 	bv.Parent = hrp
@@ -104,7 +138,7 @@ local function StartFly()
 end
 
 --========================================================
--- SPEED HACK & NOCLIP
+-- SPEED HACK, NOCLIP & FLY LOOP
 --========================================================
 
 RunService.Stepped:Connect(function()
@@ -152,10 +186,7 @@ RunService.Heartbeat:Connect(function()
 					local rightVec = flatLook:Cross(Vector3.new(0, 1, 0))
 					local forwardAmt = hum.MoveDirection:Dot(flatLook)
 					local rightAmt = hum.MoveDirection:Dot(rightVec)
-
-					local horizDir = (flatLook * forwardAmt) + (rightVec * rightAmt)
-					local verticalFromCam = Vector3.new(0, camCF.LookVector.Y * forwardAmt, 0)
-					flyDir = horizDir + verticalFromCam
+					flyDir = (flatLook * forwardAmt) + (rightVec * rightAmt) + Vector3.new(0, camCF.LookVector.Y * forwardAmt, 0)
 				end
 			end
 
@@ -211,7 +242,7 @@ local function UpdatePlayerESP()
 				if not entry.Highlight or entry.Highlight.Parent ~= char then
 					if entry.Highlight then pcall(function() entry.Highlight:Destroy() end) end
 					local hl = Instance.new("Highlight")
-					hl.Name = "BlackhatPlayerESP"
+					hl.Name = "BlackhatThanosESP"
 					hl.FillColor = Color3.fromRGB(0, 220, 255)
 					hl.OutlineColor = Color3.fromRGB(255, 255, 255)
 					hl.FillTransparency = 0.45
@@ -224,9 +255,9 @@ local function UpdatePlayerESP()
 				if not entry.Billboard or entry.Billboard.Parent ~= hrp then
 					if entry.Billboard then pcall(function() entry.Billboard:Destroy() end) end
 					local bb = Instance.new("BillboardGui")
-					bb.Name = "BlackhatPlayerTag"
+					bb.Name = "BlackhatThanosTag"
 					bb.Adornee = hrp
-					bb.Size = UDim2.new(0, 170, 0, 38)
+					bb.Size = UDim2.new(0, 175, 0, 38)
 					bb.StudsOffset = Vector3.new(0, 3.2, 0)
 					bb.AlwaysOnTop = true
 
@@ -234,7 +265,7 @@ local function UpdatePlayerESP()
 					lbl.Name = "TagLabel"
 					lbl.Size = UDim2.new(1, 0, 1, 0)
 					lbl.BackgroundTransparency = 1
-					lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+					lbl.TextColor3 = Color3.new(1, 1, 1)
 					lbl.TextStrokeTransparency = 0
 					lbl.TextSize = 11
 					lbl.Font = Enum.Font.GothamBold
@@ -273,17 +304,15 @@ local CrystalKeywords = {
 }
 
 local function HasHealthOrDamageGui(obj)
-	local found = false
 	for _, desc in ipairs(obj:GetDescendants()) do
 		if desc:IsA("TextLabel") or desc:IsA("TextButton") then
 			local txt = string.lower(desc.Text or "")
 			if tonumber(txt) or string.find(txt, "hp", 1, true) or string.find(txt, "/", 1, true) then
-				found = true
-				break
+				return true
 			end
 		end
 	end
-	return found
+	return false
 end
 
 local function IsPotentialCrystalTarget(obj)
@@ -307,19 +336,18 @@ local function IsPotentialCrystalTarget(obj)
 			end
 		end
 
-		local isGlowingOrTranslucent = (
+		local isGlowing = (
 			obj.Material == Enum.Material.Neon or
 			obj.Material == Enum.Material.Glass or
 			obj.Material == Enum.Material.ForceField
 		)
-		local hasClickOrPrompt = (
+		local hasInteract = (
 			obj:FindFirstChildOfClass("ClickDetector") or
 			obj:FindFirstChildOfClass("ProximityPrompt") or
 			obj:FindFirstChildOfClass("TouchTransmitter")
 		)
-		local hasGui = HasHealthOrDamageGui(obj)
 
-		if matchesName or isGlowingOrTranslucent or hasClickOrPrompt or hasGui then
+		if matchesName or isGlowing or hasInteract or HasHealthOrDamageGui(obj) then
 			return true
 		end
 	elseif obj:IsA("Model") then
@@ -414,17 +442,6 @@ local function FindCrystalTargets()
 	return list
 end
 
-local function FireTouchWithHRP(part, hrp)
-	if not part or not hrp then return end
-	if firetouchinterest then
-		pcall(function()
-			firetouchinterest(hrp, part, 0)
-			task.wait(0.02)
-			firetouchinterest(hrp, part, 1)
-		end)
-	end
-end
-
 local function TriggerTargetInteractions(obj, part, hrp)
 	local cd = (obj and obj:FindFirstChildOfClass("ClickDetector")) or (part and part:FindFirstChildOfClass("ClickDetector"))
 	if cd and fireclickdetector then
@@ -436,7 +453,13 @@ local function TriggerTargetInteractions(obj, part, hrp)
 		pcall(function() fireproximityprompt(pp) end)
 	end
 
-	FireTouchWithHRP(part, hrp)
+	if part and hrp and firetouchinterest then
+		pcall(function()
+			firetouchinterest(hrp, part, 0)
+			task.wait(0.02)
+			firetouchinterest(hrp, part, 1)
+		end)
+	end
 
 	local char = LocalPlayer.Character
 	if char then
@@ -595,482 +618,378 @@ LocalPlayer.CharacterAdded:Connect(function()
 	State.LockedTarget = nil
 	State.ExpandedParts = {}
 end)
-
 --========================================================
--- BLACKHAT HUB | THANOS SIMULATOR (PAGED UI + ADMIN BADGE)
+-- BLACKHAT HUB | THANOS SIMULATOR (LEFT SIDEBAR SCROLL UI)
 -- Author: blackhat
--- Part 2 (Glowing Crystal Lock & Hit Fix)
+-- Part 2 (Large Scrollable Menu, Tabs on Left)
 --========================================================
 
-local old = PlayerGui:FindFirstChild("BLACKHAT_HUB")
+local old = PlayerGui:FindFirstChild("BLACKHAT_THANOS_UI")
 if old then old:Destroy() end
 
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "BLACKHAT_HUB"
+ScreenGui.Name = "BLACKHAT_THANOS_UI"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.IgnoreGuiInset = true
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = PlayerGui
 
-local Window = Instance.new("Frame")
-Window.Name = "Window"
-Window.Size = UDim2.fromOffset(340, 440)
-Window.Position = UDim2.new(0.5, -170, 0.5, -220)
-Window.BackgroundColor3 = Color3.fromRGB(22, 24, 30)
-Window.BorderSizePixel = 0
-Window.ClipsDescendants = true
-Window.Parent = ScreenGui
+-- Büyük Ana Pencere
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.fromOffset(470, 340)
+MainFrame.Position = UDim2.new(0.5, -235, 0.5, -170)
+MainFrame.BackgroundColor3 = Color3.fromRGB(18, 20, 27)
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Parent = ScreenGui
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 14)
 
-Instance.new("UICorner", Window).CornerRadius = UDim.new(0, 12)
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Color = Color3.fromRGB(0, 225, 145)
+MainStroke.Thickness = 1.6
+MainStroke.Transparency = 0.25
+MainStroke.Parent = MainFrame
 
-local WindowStroke = Instance.new("UIStroke")
-WindowStroke.Color = Color3.fromRGB(0, 230, 150)
-WindowStroke.Thickness = 1.4
-WindowStroke.Transparency = 0.35
-WindowStroke.Parent = Window
+-- Üst Bar
+local TopBar = Instance.new("Frame")
+TopBar.Size = UDim2.new(1, 0, 0, 52)
+TopBar.BackgroundColor3 = Color3.fromRGB(26, 29, 39)
+TopBar.BorderSizePixel = 0
+TopBar.Parent = MainFrame
+Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 14)
 
--- Header
-local Header = Instance.new("Frame")
-Header.Size = UDim2.new(1, 0, 0, 46)
-Header.BackgroundColor3 = Color3.fromRGB(32, 35, 44)
-Header.BorderSizePixel = 0
-Header.Parent = Window
-Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 12)
+local LogoBox = Instance.new("ImageLabel")
+LogoBox.Size = UDim2.fromOffset(38, 38)
+LogoBox.Position = UDim2.fromOffset(11, 7)
+LogoBox.BackgroundColor3 = Color3.fromRGB(36, 40, 52)
+LogoBox.BorderSizePixel = 0
+LogoBox.ScaleType = Enum.ScaleType.Crop
+LogoBox.Parent = TopBar
+Instance.new("UICorner", LogoBox).CornerRadius = UDim.new(0, 19)
+ApplyImage(LogoBox, MASK_ASSET_ID)
 
-local HeaderLogo = Instance.new("ImageLabel")
-HeaderLogo.Size = UDim2.fromOffset(28, 28)
-HeaderLogo.Position = UDim2.fromOffset(10, 9)
-HeaderLogo.BackgroundTransparency = 1
-HeaderLogo.Image = ICON_ID
-HeaderLogo.Parent = Header
+local TopTitle = Instance.new("TextLabel")
+TopTitle.Size = UDim2.new(1, -120, 0, 22)
+TopTitle.Position = UDim2.fromOffset(57, 7)
+TopTitle.BackgroundTransparency = 1
+TopTitle.Text = "BLACKHAT HUB <font color=\"#00FFAA\">• THANOS SIM</font>"
+TopTitle.RichText = true
+TopTitle.TextColor3 = Color3.new(1, 1, 1)
+TopTitle.TextSize = 15
+TopTitle.Font = Enum.Font.GothamBlack
+TopTitle.TextXAlignment = Enum.TextXAlignment.Left
+TopTitle.Parent = TopBar
 
-local Title = Instance.new("TextLabel")
-Title.BackgroundTransparency = 1
-Title.Size = UDim2.new(0, 200, 0, 20)
-Title.Position = UDim2.fromOffset(44, 6)
-Title.Text = "Blackhat Hub <font color=\"#00FFAA\">| PAGES</font>"
-Title.RichText = true
-Title.TextColor3 = Color3.new(1, 1, 1)
-Title.TextSize = 13
-Title.Font = Enum.Font.GothamBold
-Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.ZIndex = 3
-Title.Parent = Header
+local TopSub = Instance.new("TextLabel")
+TopSub.Size = UDim2.new(1, -120, 0, 14)
+TopSub.Position = UDim2.fromOffset(57, 29)
+TopSub.BackgroundTransparency = 1
+TopSub.Text = "Crystal Lock • World 5 & Movement"
+TopSub.TextColor3 = Color3.fromRGB(160, 168, 188)
+TopSub.TextSize = 10
+TopSub.Font = Enum.Font.GothamMedium
+TopSub.TextXAlignment = Enum.TextXAlignment.Left
+TopSub.Parent = TopBar
 
-local SubTitle = Instance.new("TextLabel")
-SubTitle.BackgroundTransparency = 1
-SubTitle.Size = UDim2.new(0, 200, 0, 12)
-SubTitle.Position = UDim2.fromOffset(44, 25)
-SubTitle.Text = "by blackhat • Thanos Simulator"
-SubTitle.TextColor3 = Color3.fromRGB(155, 162, 180)
-SubTitle.TextSize = 9
-SubTitle.Font = Enum.Font.GothamMedium
-SubTitle.TextXAlignment = Enum.TextXAlignment.Left
-SubTitle.ZIndex = 3
-SubTitle.Parent = Header
+local MinimizeBtn = Instance.new("TextButton")
+MinimizeBtn.Size = UDim2.fromOffset(42, 34)
+MinimizeBtn.Position = UDim2.new(1, -52, 0.5, -17)
+MinimizeBtn.BackgroundColor3 = Color3.fromRGB(45, 49, 64)
+MinimizeBtn.Text = "—"
+MinimizeBtn.TextColor3 = Color3.new(1, 1, 1)
+MinimizeBtn.TextSize = 15
+MinimizeBtn.Font = Enum.Font.GothamBold
+MinimizeBtn.Parent = TopBar
+Instance.new("UICorner", MinimizeBtn).CornerRadius = UDim.new(0, 8)
 
--- Sayfa Sekmeleri (Tab Bar)
-local TabBar = Instance.new("Frame")
-TabBar.Size = UDim2.new(1, -16, 0, 32)
-TabBar.Position = UDim2.fromOffset(8, 52)
-TabBar.BackgroundColor3 = Color3.fromRGB(30, 32, 40)
-TabBar.BorderSizePixel = 0
-TabBar.Parent = Window
-Instance.new("UICorner", TabBar).CornerRadius = UDim.new(0, 8)
+-- Tekrar Açma Butonu
+local OpenBtn = Instance.new("ImageButton")
+OpenBtn.Size = UDim2.fromOffset(56, 56)
+OpenBtn.Position = UDim2.new(0, 14, 0.5, -28)
+OpenBtn.BackgroundColor3 = Color3.fromRGB(20, 22, 30)
+OpenBtn.BorderSizePixel = 0
+OpenBtn.Visible = false
+OpenBtn.ZIndex = 50
+OpenBtn.Parent = ScreenGui
+Instance.new("UICorner", OpenBtn).CornerRadius = UDim.new(0, 14)
 
-local TabLayout = Instance.new("UIListLayout")
-TabLayout.FillDirection = Enum.FillDirection.Horizontal
-TabLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-TabLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-TabLayout.Padding = UDim.new(0, 5)
-TabLayout.Parent = TabBar
+local OpenStroke = Instance.new("UIStroke")
+OpenStroke.Color = Color3.fromRGB(0, 225, 145)
+OpenStroke.Thickness = 1.6
+OpenStroke.Parent = OpenBtn
 
-local Pages = {}
-local TabButtons = {}
+local OpenImg = Instance.new("ImageLabel")
+OpenImg.Size = UDim2.fromOffset(40, 40)
+OpenImg.Position = UDim2.fromOffset(8, 8)
+OpenImg.BackgroundTransparency = 1
+OpenImg.ScaleType = Enum.ScaleType.Crop
+OpenImg.Parent = OpenBtn
+ApplyImage(OpenImg, MASK_ASSET_ID)
 
-local function CreatePage(name)
-	local pageFrame = Instance.new("ScrollingFrame")
-	pageFrame.Name = name .. "Page"
-	pageFrame.Size = UDim2.new(1, -16, 1, -96)
-	pageFrame.Position = UDim2.fromOffset(8, 90)
-	pageFrame.BackgroundTransparency = 1
-	pageFrame.BorderSizePixel = 0
-	pageFrame.ScrollBarThickness = 3
-	pageFrame.ScrollBarImageColor3 = Color3.fromRGB(0, 230, 150)
-	pageFrame.ScrollingDirection = Enum.ScrollingDirection.Y
-	pageFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	pageFrame.CanvasSize = UDim2.fromOffset(0, 0)
-	pageFrame.Visible = false
-	pageFrame.Parent = Window
-
-	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 4)
-	pad.PaddingRight = UDim.new(0, 4)
-	pad.PaddingTop = UDim.new(0, 4)
-	pad.PaddingBottom = UDim.new(0, 10)
-	pad.Parent = pageFrame
-
-	local list = Instance.new("UIListLayout")
-	list.Padding = UDim.new(0, 6)
-	list.SortOrder = Enum.SortOrder.LayoutOrder
-	list.Parent = pageFrame
-
-	Pages[name] = pageFrame
-	return pageFrame
-end
-
-local function SwitchPage(targetName)
-	for pName, frame in pairs(Pages) do
-		frame.Visible = (pName == targetName)
-	end
-	for tName, btn in pairs(TabButtons) do
-		local active = (tName == targetName)
-		btn.BackgroundColor3 = active and Color3.fromRGB(0, 165, 105) or Color3.fromRGB(42, 45, 56)
-		btn.TextColor3 = active and Color3.new(1, 1, 1) or Color3.fromRGB(185, 190, 205)
-	end
-end
-
-local function AddTab(pageName, labelText)
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(0.32, -2, 0, 24)
-	btn.BackgroundColor3 = Color3.fromRGB(42, 45, 56)
-	btn.BorderSizePixel = 0
-	btn.Text = labelText
-	btn.TextColor3 = Color3.fromRGB(185, 190, 205)
-	btn.TextSize = 10
-	btn.Font = Enum.Font.GothamBold
-	btn.Parent = TabBar
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-
-	btn.MouseButton1Click:Connect(function()
-		SwitchPage(pageName)
-	end)
-
-	TabButtons[pageName] = btn
-	return btn
-end
-
-local MainPage = CreatePage("Main")
-local SnowPage = CreatePage("Snow")
-local MiscPage = CreatePage("Misc")
-
-AddTab("Main", "Move")
-AddTab("Snow", "Snow / Stone")
-AddTab("Misc", "ESP / Misc")
-SwitchPage("Main")
-
--- Gizleme / Gösterme Butonları
-local ShowButton = Instance.new("ImageButton")
-ShowButton.Name = "ShowButton"
-ShowButton.Size = UDim2.fromOffset(48, 48)
-ShowButton.Position = UDim2.new(0, 12, 0.5, -24)
-ShowButton.BackgroundColor3 = Color3.fromRGB(22, 24, 30)
-ShowButton.BorderSizePixel = 0
-ShowButton.Visible = false
-ShowButton.ZIndex = 100
-ShowButton.Parent = ScreenGui
-Instance.new("UICorner", ShowButton).CornerRadius = UDim.new(0, 12)
-
-local ShowStroke = Instance.new("UIStroke")
-ShowStroke.Color = Color3.fromRGB(0, 230, 150)
-ShowStroke.Thickness = 1.5
-ShowStroke.Parent = ShowButton
-
-local ShowIcon = Instance.new("ImageLabel")
-ShowIcon.Size = UDim2.fromOffset(28, 28)
-ShowIcon.Position = UDim2.new(0.5, -14, 0.5, -14)
-ShowIcon.BackgroundTransparency = 1
-ShowIcon.Image = ICON_ID
-ShowIcon.ZIndex = 101
-ShowIcon.Parent = ShowButton
-
-do
-	local draggingShow = false
-	local dragStartShow, startPosShow
-	ShowButton.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			draggingShow = true
-			dragStartShow = input.Position
-			startPosShow = ShowButton.Position
-			input.Changed:Connect(function()
-				if input.UserInputState == Enum.UserInputState.End then draggingShow = false end
-			end)
-		end
-	end)
-	UserInputService.InputChanged:Connect(function(input)
-		if draggingShow and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-			local delta = input.Position - dragStartShow
-			ShowButton.Position = UDim2.new(startPosShow.X.Scale, startPosShow.X.Offset + delta.X, startPosShow.Y.Scale, startPosShow.Y.Offset + delta.Y)
-		end
-	end)
-end
-
-local HideButton = Instance.new("TextButton")
-HideButton.Name = "HideButton"
-HideButton.Size = UDim2.fromOffset(34, 30)
-HideButton.Position = UDim2.new(1, -42, 0, 8)
-HideButton.BackgroundColor3 = Color3.fromRGB(50, 53, 64)
-HideButton.BorderSizePixel = 0
-HideButton.Text = "—"
-HideButton.TextColor3 = Color3.fromRGB(235, 235, 235)
-HideButton.TextSize = 12
-HideButton.Font = Enum.Font.GothamBold
-HideButton.ZIndex = 10
-HideButton.Parent = Header
-Instance.new("UICorner", HideButton).CornerRadius = UDim.new(0, 6)
-
-HideButton.MouseButton1Click:Connect(function()
-	Window.Visible = false
-	ShowButton.Visible = true
+MinimizeBtn.MouseButton1Click:Connect(function()
+	MainFrame.Visible = false
+	OpenBtn.Visible = true
 end)
 
-ShowButton.MouseButton1Click:Connect(function()
-	Window.Visible = true
-	ShowButton.Visible = false
+OpenBtn.MouseButton1Click:Connect(function()
+	MainFrame.Visible = true
+	OpenBtn.Visible = false
 end)
 
+-- Sürükleme Desteği
 do
-	local dragging = false
-	local dragStart, startPos, dragInput
-	Header.InputBegan:Connect(function(input)
+	local dragging, dragStart, startPos
+	TopBar.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
 			dragStart = input.Position
-			startPos = Window.Position
+			startPos = MainFrame.Position
 			input.Changed:Connect(function()
 				if input.UserInputState == Enum.UserInputState.End then dragging = false end
 			end)
 		end
 	end)
-	Header.InputChanged:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then dragInput = input end
-	end)
 	UserInputService.InputChanged:Connect(function(input)
-		if dragging and input == dragInput then
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			local delta = input.Position - dragStart
-			Window.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+			MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 		end
 	end)
 end
 
--- Sayfa İçi Eleman Yardımcıları
-local function AddPageButton(parentPage, text)
-	local button = Instance.new("TextButton")
-	button.Size = UDim2.new(1, 0, 0, 36)
-	button.BackgroundColor3 = Color3.fromRGB(42, 44, 54)
-	button.BorderSizePixel = 0
-	button.TextColor3 = Color3.new(1, 1, 1)
-	button.TextSize = 11
-	button.Font = Enum.Font.GothamMedium
-	button.Text = text
-	button.ZIndex = 5
-	button.Parent = parentPage
-	Instance.new("UICorner", button).CornerRadius = UDim.new(0, 7)
-	return button
-end
+-- SOL MENÜ (Sekmeler Solda)
+local LeftSidebar = Instance.new("Frame")
+LeftSidebar.Name = "LeftSidebar"
+LeftSidebar.Size = UDim2.new(0, 128, 1, -64)
+LeftSidebar.Position = UDim2.fromOffset(10, 58)
+LeftSidebar.BackgroundColor3 = Color3.fromRGB(23, 26, 35)
+LeftSidebar.BorderSizePixel = 0
+LeftSidebar.Parent = MainFrame
+Instance.new("UICorner", LeftSidebar).CornerRadius = UDim.new(0, 10)
 
-local function AddPageStepper(parentPage, labelText, getValue, stepDelta, minVal, maxVal, unitText, onChanged)
-	local frame = Instance.new("Frame")
-	frame.Size = UDim2.new(1, 0, 0, 36)
-	frame.BackgroundColor3 = Color3.fromRGB(34, 37, 47)
-	frame.BorderSizePixel = 0
-	frame.Parent = parentPage
-	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 7)
+local SideList = Instance.new("UIListLayout")
+SideList.Padding = UDim.new(0, 8)
+SideList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+SideList.Parent = LeftSidebar
 
-	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -100, 1, 0)
-	lbl.Position = UDim2.fromOffset(10, 0)
-	lbl.BackgroundTransparency = 1
-	lbl.Text = labelText .. ": " .. tostring(getValue()) .. (unitText or "")
-	lbl.TextColor3 = Color3.fromRGB(220, 224, 235)
-	lbl.TextSize = 10
-	lbl.Font = Enum.Font.GothamBold
-	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Parent = frame
+local SidePad = Instance.new("UIPadding")
+SidePad.PaddingTop = UDim.new(0, 10)
+SidePad.PaddingLeft = UDim.new(0, 8)
+SidePad.PaddingRight = UDim.new(0, 8)
+SidePad.Parent = LeftSidebar
 
-	local plusBtn = Instance.new("TextButton")
-	plusBtn.Size = UDim2.fromOffset(36, 24)
-	plusBtn.Position = UDim2.new(1, -86, 0.5, -12)
-	plusBtn.BackgroundColor3 = Color3.fromRGB(50, 150, 100)
-	plusBtn.Text = "+"
-	plusBtn.TextColor3 = Color3.new(1, 1, 1)
-	plusBtn.TextSize = 11
-	plusBtn.Font = Enum.Font.GothamBold
-	plusBtn.Parent = frame
-	Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 5)
+-- SAĞ KAYDIRILABİLİR İÇERİK ALANI
+local ContentHolder = Instance.new("Frame")
+ContentHolder.Size = UDim2.new(1, -154, 1, -64)
+ContentHolder.Position = UDim2.fromOffset(144, 58)
+ContentHolder.BackgroundColor3 = Color3.fromRGB(21, 24, 32)
+ContentHolder.BorderSizePixel = 0
+ContentHolder.Parent = MainFrame
+Instance.new("UICorner", ContentHolder).CornerRadius = UDim.new(0, 10)
 
-	local minusBtn = Instance.new("TextButton")
-	minusBtn.Size = UDim2.fromOffset(36, 24)
-	minusBtn.Position = UDim2.new(1, -44, 0.5, -12)
-	minusBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
-	minusBtn.Text = "-"
-	minusBtn.TextColor3 = Color3.new(1, 1, 1)
-	minusBtn.TextSize = 11
-	minusBtn.Font = Enum.Font.GothamBold
-	minusBtn.Parent = frame
-	Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 5)
+local Tabs = {}
+local ScrollPages = {}
 
-	plusBtn.MouseButton1Click:Connect(function()
-		local nextVal = math.clamp(getValue() + stepDelta, minVal, maxVal)
-		onChanged(nextVal)
-		lbl.Text = labelText .. ": " .. tostring(nextVal) .. (unitText or "")
-	end)
-
-	minusBtn.MouseButton1Click:Connect(function()
-		local nextVal = math.clamp(getValue() - stepDelta, minVal, maxVal)
-		onChanged(nextVal)
-		lbl.Text = labelText .. ": " .. tostring(nextVal) .. (unitText or "")
-	end)
-
-	return frame
-end
-
-local function SetToggle(button, name, enabled)
-	button.Text = name .. ": " .. (enabled and "ON" or "OFF")
-	button.BackgroundColor3 = enabled and Color3.fromRGB(0, 160, 100) or Color3.fromRGB(42, 44, 54)
-end
-
--- Admin / Blackhat Rozet Kartı
-local AdminCard = Instance.new("Frame")
-AdminCard.Size = UDim2.new(1, 0, 0, 44)
-AdminCard.BackgroundColor3 = Color3.fromRGB(30, 33, 42)
-AdminCard.BorderSizePixel = 0
-AdminCard.Parent = MainPage
-Instance.new("UICorner", AdminCard).CornerRadius = UDim.new(0, 8)
-
-local AdminStroke = Instance.new("UIStroke")
-AdminStroke.Color = Color3.fromRGB(0, 230, 150)
-AdminStroke.Thickness = 1
-AdminStroke.Transparency = 0.5
-AdminStroke.Parent = AdminCard
-
-local AdminBadgeImg = Instance.new("ImageLabel")
-AdminBadgeImg.Size = UDim2.fromOffset(30, 30)
-AdminBadgeImg.Position = UDim2.fromOffset(8, 7)
-AdminBadgeImg.BackgroundColor3 = Color3.fromRGB(45, 49, 62)
-AdminBadgeImg.BorderSizePixel = 0
-AdminBadgeImg.Image = (ADMIN_ICON_ID ~= "" and ADMIN_ICON_ID) or ICON_ID
-AdminBadgeImg.Parent = AdminCard
-Instance.new("UICorner", AdminBadgeImg).CornerRadius = UDim.new(0, 6)
-
-local AdminTagText = Instance.new("TextLabel")
-AdminTagText.Size = UDim2.new(1, -48, 0, 18)
-AdminTagText.Position = UDim2.fromOffset(44, 5)
-AdminTagText.BackgroundTransparency = 1
-AdminTagText.Text = "ADMIN / BLACKHAT ACCESS"
-AdminTagText.TextColor3 = Color3.fromRGB(0, 255, 170)
-AdminTagText.TextSize = 11
-AdminTagText.Font = Enum.Font.GothamBold
-AdminTagText.TextXAlignment = Enum.TextXAlignment.Left
-AdminTagText.Parent = AdminCard
-
-local AdminSubText = Instance.new("TextLabel")
-AdminSubText.Size = UDim2.new(1, -48, 0, 14)
-AdminSubText.Position = UDim2.fromOffset(44, 23)
-AdminSubText.BackgroundTransparency = 1
-AdminSubText.Text = "Custom Mask Asset Active"
-AdminSubText.TextColor3 = Color3.fromRGB(175, 182, 200)
-AdminSubText.TextSize = 9
-AdminSubText.Font = Enum.Font.GothamMedium
-AdminSubText.TextXAlignment = Enum.TextXAlignment.Left
-AdminSubText.Parent = AdminCard
-
---========================================================
--- SAYFA 1: MOVE (FLY / SPEED / NOCLIP)
---========================================================
-
-local FlyBtn = AddPageButton(MainPage, "Fly: OFF")
-AddPageStepper(MainPage, "Fly Speed", function() return Config.FlySpeed end, 15, 15, 250, "", function(v)
-	Config.FlySpeed = v
-end)
-
-local SpeedBtn = AddPageButton(MainPage, "Speed Hack: OFF")
-AddPageStepper(MainPage, "WalkSpeed", function() return Config.WalkSpeed end, 8, 16, 200, "", function(v)
-	Config.WalkSpeed = v
-end)
-
-local NoclipBtn = AddPageButton(MainPage, "Noclip: OFF")
-
---========================================================
--- SAYFA 2: SNOW / STONE (PARLAYAN TAŞ & KARLI BÖLGE)
---========================================================
-
-local CrystalAssistBtn = AddPageButton(SnowPage, "Crystal / Stone Hit Assist: OFF")
-local CrystalTPBtn = AddPageButton(SnowPage, "Crystal Auto TP: ON")
-local CrystalHitboxBtn = AddPageButton(SnowPage, "Crystal Hitbox Expand: ON")
-local CrystalClickBtn = AddPageButton(SnowPage, "Crystal Auto Click/Hit: ON")
-local World5Btn = AddPageButton(SnowPage, "Snow / World 5 Auto Assist: OFF")
-
---========================================================
--- SAYFA 3: ESP / MISC
---========================================================
-
-local PlayerESPBtn = AddPageButton(MiscPage, "Player ESP: OFF")
-local AntiAFKBtn = AddPageButton(MiscPage, "Anti AFK: ON")
-
---========================================================
--- BUTON BAĞLANTILARI
---========================================================
-
-FlyBtn.MouseButton1Click:Connect(function()
-	Config.Fly = not Config.Fly
-	SetToggle(FlyBtn, "Fly", Config.Fly)
-	if Config.Fly then StartFly() else StopFly() end
-end)
-
-SpeedBtn.MouseButton1Click:Connect(function()
-	Config.SpeedHack = not Config.SpeedHack
-	SetToggle(SpeedBtn, "Speed Hack", Config.SpeedHack)
-	local _, _, hum = GetChar()
-	if hum then
-		hum.WalkSpeed = Config.SpeedHack and Config.WalkSpeed or 16
+local function SelectTab(name)
+	for pName, page in pairs(ScrollPages) do
+		page.Visible = (pName == name)
 	end
-end)
+	for tName, btn in pairs(Tabs) do
+		local isActive = (tName == name)
+		btn.BackgroundColor3 = isActive and Color3.fromRGB(0, 165, 105) or Color3.fromRGB(34, 38, 50)
+		btn.TextColor3 = isActive and Color3.new(1, 1, 1) or Color3.fromRGB(175, 182, 202)
+	end
+end
 
-NoclipBtn.MouseButton1Click:Connect(function()
-	Config.Noclip = not Config.Noclip
-	SetToggle(NoclipBtn, "Noclip", Config.Noclip)
-end)
+local function CreateSideTab(name, label)
+	local tabBtn = Instance.new("TextButton")
+	tabBtn.Size = UDim2.new(1, 0, 0, 42)
+	tabBtn.BackgroundColor3 = Color3.fromRGB(34, 38, 50)
+	tabBtn.BorderSizePixel = 0
+	tabBtn.Text = label
+	tabBtn.TextColor3 = Color3.fromRGB(175, 182, 202)
+	tabBtn.TextSize = 12
+	tabBtn.Font = Enum.Font.GothamBold
+	tabBtn.Parent = LeftSidebar
+	Instance.new("UICorner", tabBtn).CornerRadius = UDim.new(0, 8)
 
-PlayerESPBtn.MouseButton1Click:Connect(function()
-	Config.PlayerESP = not Config.PlayerESP
-	SetToggle(PlayerESPBtn, "Player ESP", Config.PlayerESP)
-	if Config.PlayerESP then UpdatePlayerESP() else ClearPlayerESP() end
-end)
+	local scroll = Instance.new("ScrollingFrame")
+	scroll.Name = name .. "Scroll"
+	scroll.Size = UDim2.new(1, -10, 1, -10)
+	scroll.Position = UDim2.fromOffset(5, 5)
+	scroll.BackgroundTransparency = 1
+	scroll.BorderSizePixel = 0
+	scroll.ScrollBarThickness = 5
+	scroll.ScrollBarImageColor3 = Color3.fromRGB(0, 225, 145)
+	scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	scroll.CanvasSize = UDim2.fromOffset(0, 0)
+	scroll.Visible = false
+	scroll.Parent = ContentHolder
 
-CrystalAssistBtn.MouseButton1Click:Connect(function()
-	Config.CrystalAssist = not Config.CrystalAssist
-	SetToggle(CrystalAssistBtn, "Crystal / Stone Hit Assist", Config.CrystalAssist)
-	if not Config.CrystalAssist then
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 8)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = scroll
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingTop = UDim.new(0, 4)
+	pad.PaddingBottom = UDim.new(0, 12)
+	pad.PaddingLeft = UDim.new(0, 4)
+	pad.PaddingRight = UDim.new(0, 8)
+	pad.Parent = scroll
+
+	tabBtn.MouseButton1Click:Connect(function()
+		SelectTab(name)
+	end)
+
+	Tabs[name] = tabBtn
+	ScrollPages[name] = scroll
+	return scroll
+end
+
+local function MakeToggle(parent, text, initialOn, callback)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 42)
+	btn.BackgroundColor3 = initialOn and Color3.fromRGB(0, 160, 100) or Color3.fromRGB(36, 40, 52)
+	btn.BorderSizePixel = 0
+	btn.Text = text .. ": " .. (initialOn and "ON" or "OFF")
+	btn.TextColor3 = Color3.new(1, 1, 1)
+	btn.TextSize = 12
+	btn.Font = Enum.Font.GothamBold
+	btn.Parent = parent
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+
+	local state = initialOn
+	btn.MouseButton1Click:Connect(function()
+		state = not state
+		btn.Text = text .. ": " .. (state and "ON" or "OFF")
+		btn.BackgroundColor3 = state and Color3.fromRGB(0, 160, 100) or Color3.fromRGB(36, 40, 52)
+		callback(state)
+	end)
+	return btn
+end
+
+local function MakeStep(parent, label, getVal, step, minV, maxV, onChange)
+	local box = Instance.new("Frame")
+	box.Size = UDim2.new(1, 0, 0, 42)
+	box.BackgroundColor3 = Color3.fromRGB(30, 34, 45)
+	box.BorderSizePixel = 0
+	box.Parent = parent
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 8)
+
+	local txt = Instance.new("TextLabel")
+	txt.Size = UDim2.new(1, -96, 1, 0)
+	txt.Position = UDim2.fromOffset(12, 0)
+	txt.BackgroundTransparency = 1
+	txt.Text = label .. ": " .. tostring(getVal())
+	txt.TextColor3 = Color3.fromRGB(235, 238, 246)
+	txt.TextSize = 12
+	txt.Font = Enum.Font.GothamBold
+	txt.TextXAlignment = Enum.TextXAlignment.Left
+	txt.Parent = box
+
+	local plus = Instance.new("TextButton")
+	plus.Size = UDim2.fromOffset(38, 28)
+	plus.Position = UDim2.new(1, -86, 0.5, -14)
+	plus.BackgroundColor3 = Color3.fromRGB(45, 150, 95)
+	plus.Text = "+"
+	plus.TextColor3 = Color3.new(1, 1, 1)
+	plus.TextSize = 15
+	plus.Font = Enum.Font.GothamBlack
+	plus.Parent = box
+	Instance.new("UICorner", plus).CornerRadius = UDim.new(0, 6)
+
+	local minus = Instance.new("TextButton")
+	minus.Size = UDim2.fromOffset(38, 28)
+	minus.Position = UDim2.new(1, -44, 0.5, -14)
+	minus.BackgroundColor3 = Color3.fromRGB(175, 50, 65)
+	minus.Text = "-"
+	minus.TextColor3 = Color3.new(1, 1, 1)
+	minus.TextSize = 15
+	minus.Font = Enum.Font.GothamBlack
+	minus.Parent = box
+	Instance.new("UICorner", minus).CornerRadius = UDim.new(0, 6)
+
+	plus.MouseButton1Click:Connect(function()
+		local nv = math.clamp(getVal() + step, minV, maxV)
+		onChange(nv)
+		txt.Text = label .. ": " .. tostring(nv)
+	end)
+
+	minus.MouseButton1Click:Connect(function()
+		local nv = math.clamp(getVal() - step, minV, maxV)
+		onChange(nv)
+		txt.Text = label .. ": " .. tostring(nv)
+	end)
+end
+
+-- Sekmeler (Sol Tarafta)
+local SnowTab = CreateSideTab("Snow", "Snow / Stone")
+local MoveTab = CreateSideTab("Move", "Move")
+local MiscTab = CreateSideTab("Misc", "ESP / Misc")
+
+-- SNOW / STONE ÖZELLİKLERİ
+MakeToggle(SnowTab, "Crystal Hit Assist", Config.CrystalAssist, function(v)
+	Config.CrystalAssist = v
+	if not v then
 		State.LockedTarget = nil
 		RestoreExpandedParts()
 	end
 end)
 
-CrystalTPBtn.MouseButton1Click:Connect(function()
-	Config.CrystalAutoTP = not Config.CrystalAutoTP
-	SetToggle(CrystalTPBtn, "Crystal Auto TP", Config.CrystalAutoTP)
+MakeToggle(SnowTab, "Crystal Auto TP", Config.CrystalAutoTP, function(v)
+	Config.CrystalAutoTP = v
 end)
 
-CrystalHitboxBtn.MouseButton1Click:Connect(function()
-	Config.CrystalHitboxExpand = not Config.CrystalHitboxExpand
-	SetToggle(CrystalHitboxBtn, "Crystal Hitbox Expand", Config.CrystalHitboxExpand)
-	if not Config.CrystalHitboxExpand then RestoreExpandedParts() end
+MakeToggle(SnowTab, "Crystal Hitbox Expand", Config.CrystalHitboxExpand, function(v)
+	Config.CrystalHitboxExpand = v
+	if not v then RestoreExpandedParts() end
 end)
 
-CrystalClickBtn.MouseButton1Click:Connect(function()
-	Config.CrystalAutoClick = not Config.CrystalAutoClick
-	SetToggle(CrystalClickBtn, "Crystal Auto Click/Hit", Config.CrystalAutoClick)
+MakeToggle(SnowTab, "Crystal Auto Click", Config.CrystalAutoClick, function(v)
+	Config.CrystalAutoClick = v
 end)
 
-World5Btn.MouseButton1Click:Connect(function()
-	Config.World5Assist = not Config.World5Assist
-	SetToggle(World5Btn, "Snow / World 5 Auto Assist", Config.World5Assist)
+MakeToggle(SnowTab, "World 5 Auto Assist", Config.World5Assist, function(v)
+	Config.World5Assist = v
 end)
 
-AntiAFKBtn.MouseButton1Click:Connect(function()
-	Config.AntiAFK = not Config.AntiAFK
-	SetToggle(AntiAFKBtn, "Anti AFK", Config.AntiAFK)
+-- MOVE ÖZELLİKLERİ
+MakeToggle(MoveTab, "Fly", Config.Fly, function(v)
+	Config.Fly = v
+	if v then StartFly() else StopFly() end
 end)
 
-print("[Blackhat Hub] Paged UI + Glowing Crystal Lock Loaded!")
+MakeStep(MoveTab, "Fly Speed", function() return Config.FlySpeed end, 15, 15, 250, function(v)
+	Config.FlySpeed = v
+end)
+
+MakeToggle(MoveTab, "Speed Hack", Config.SpeedHack, function(v)
+	Config.SpeedHack = v
+	local _, _, hum = GetChar()
+	if hum then hum.WalkSpeed = v and Config.WalkSpeed or 16 end
+end)
+
+MakeStep(MoveTab, "Walk Speed", function() return Config.WalkSpeed end, 8, 16, 200, function(v)
+	Config.WalkSpeed = v
+end)
+
+MakeToggle(MoveTab, "Noclip", Config.Noclip, function(v)
+	Config.Noclip = v
+end)
+
+-- ESP / MISC ÖZELLİKLERİ
+MakeToggle(MiscTab, "Player ESP", Config.PlayerESP, function(v)
+	Config.PlayerESP = v
+	if v then UpdatePlayerESP() else ClearPlayerESP() end
+end)
+
+MakeToggle(MiscTab, "Anti AFK", Config.AntiAFK, function(v)
+	Config.AntiAFK = v
+end)
+
+SelectTab("Snow")
+print("[Blackhat Hub] Thanos Simulator Left-Sidebar Scroll UI Loaded!")
+
