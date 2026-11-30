@@ -1,7 +1,7 @@
 --========================================================
--- BLACKHAT HUB | IRON MAN SIMULATOR 2 (MOBILE + SUIT FIX)
+-- BLACKHAT HUB | IRON MAN SIMULATOR 2 (REAL CHAT FIX)
 -- Author: blackhat
--- Part 1 (Character Safety, Suit Call, 1-25 Move & ESP)
+-- Part 1 (Direct ChatBox Sender, Suit Call, 1-25 Move & ESP)
 --========================================================
 
 local Players = game:GetService("Players")
@@ -50,9 +50,6 @@ local function GetChar()
 	if not char or not char.Parent then return nil, nil, nil end
 	local hrp = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso")
 	local hum = char:FindFirstChildOfClass("Humanoid")
-	if not hrp or not hum or hum.Health <= 0 then
-		return char, hrp, hum
-	end
 	return char, hrp, hum
 end
 
@@ -82,8 +79,53 @@ local function GetFlySpeedValue()
 	return lvl * 18
 end
 
+local function FindChatTextBox()
+	for _, gui in ipairs(PlayerGui:GetDescendants()) do
+		if gui:IsA("TextBox") then
+			local n = string.lower(gui.Name)
+			local ph = string.lower(gui.PlaceholderText or "")
+			if string.find(n, "chat", 1, true) or string.find(ph, "chat", 1, true) or string.find(ph, "message", 1, true) then
+				return gui
+			end
+		end
+	end
+	local CoreGui = game:GetService("CoreGui")
+	for _, gui in ipairs(CoreGui:GetDescendants()) do
+		if gui:IsA("TextBox") then
+			local n = string.lower(gui.Name)
+			local ph = string.lower(gui.PlaceholderText or "")
+			if string.find(n, "chat", 1, true) or string.find(ph, "chat", 1, true) or string.find(ph, "message", 1, true) then
+				return gui
+			end
+		end
+	end
+	return nil
+end
+
 local function TrySendChat(msg)
-	local okAny = false
+	local sent = false
+
+	-- 1) Ekrandaki sohbet TextBox'ına doğrudan yazıp Enter/FocusLost tetikle
+	local box = FindChatTextBox()
+	if box then
+		pcall(function()
+			box:CaptureFocus()
+			box.Text = msg
+			if box.FocusLost then
+				box.FocusLost:Fire(true)
+			end
+			sent = true
+		end)
+		if VirtualInputManager then
+			pcall(function()
+				VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Return, false, game)
+				task.wait(0.03)
+				VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Return, false, game)
+			end)
+		end
+	end
+
+	-- 2) TextChatService kanalları üzerinden dene
 	pcall(function()
 		if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
 			local channels = TextChatService:FindFirstChild("TextChannels")
@@ -92,21 +134,24 @@ local function TrySendChat(msg)
 					if ch.SendAsync then
 						pcall(function()
 							ch:SendAsync(msg)
-							okAny = true
+							sent = true
 						end)
 					end
 				end
 			end
 		end
 	end)
+
+	-- 3) Legacy chat remote üzerinden dene
 	pcall(function()
 		local events = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
 		if events and events:FindFirstChild("SayMessageRequest") then
 			events.SayMessageRequest:FireServer(msg, "All")
-			okAny = true
+			sent = true
 		end
 	end)
-	return okAny
+
+	return sent
 end
 
 local function FireButtonSignal(btn)
@@ -131,20 +176,13 @@ local function FireHudByKeywords(keywords, includeHidden)
 		if obj:IsA("GuiButton") then
 			if (includeHidden or obj.Visible) and obj.AbsoluteSize.Magnitude > 2 then
 				if not hubGui or not obj:IsDescendantOf(hubGui) then
-					local txt = ""
-					if obj:IsA("TextButton") then
-						txt = obj.Text or ""
-					end
+					local txt = obj:IsA("TextButton") and (obj.Text or "") or ""
 					local lbl = obj:FindFirstChildWhichIsA("TextLabel", true)
-					if lbl and lbl.Text then
-						txt = txt .. " " .. lbl.Text
-					end
+					if lbl and lbl.Text then txt = txt .. " " .. lbl.Text end
 					local combined = string.lower(obj.Name .. " " .. txt)
 					for _, kw in ipairs(keywords) do
 						if string.find(combined, kw, 1, true) then
-							if FireButtonSignal(obj) then
-								count += 1
-							end
+							if FireButtonSignal(obj) then count += 1 end
 							break
 						end
 					end
@@ -160,10 +198,9 @@ local function CallSuitNow()
 	if not hrp or not hum or hum.Health <= 0 then return false end
 
 	TrySendChat("call suit")
-	local hit = FireHudByKeywords({"call mark", "call suit", "equip", "summon"}, true)
-	if not hit then
-		FireHudByKeywords({"suit", "mark ", "armory"}, true)
-	end
+	task.delay(0.25, function()
+		FireHudByKeywords({"call mark", "call suit", "equip", "summon"}, true)
+	end)
 	return true
 end
 
@@ -445,9 +482,9 @@ LocalPlayer.CharacterAdded:Connect(function(newChar)
 	end
 end)
 --========================================================
--- BLACKHAT HUB | IRON MAN SIMULATOR 2 (MOBILE + SUIT FIX)
+-- BLACKHAT HUB | IRON MAN SIMULATOR 2 (REAL CHAT FIX)
 -- Author: blackhat
--- Part 2 (Mobile-Compatible Left Sidebar Scroll UI)
+-- Part 2 (Mobile Left Sidebar Scroll UI)
 --========================================================
 
 local old = PlayerGui:FindFirstChild("BLACKHAT_IM2_UI")
@@ -514,7 +551,7 @@ local TopSub = Instance.new("TextLabel")
 TopSub.Size = UDim2.new(1, -120, 0, 14)
 TopSub.Position = UDim2.fromOffset(57, 29)
 TopSub.BackgroundTransparency = 1
-TopSub.Text = "Mobile Ready • Suit Call & 1-25 Speed/Fly"
+TopSub.Text = "ChatBox + Suit Call • 1-25 Speed/Fly"
 TopSub.TextColor3 = Color3.fromRGB(160, 168, 188)
 TopSub.TextSize = 10
 TopSub.Font = Enum.Font.GothamMedium
@@ -774,7 +811,7 @@ local VisualTab = CreateSideTab("Visual", "Visual")
 
 MakeActionButton(SuitTab, "Call Suit (Armory + Chat)", function(btn)
 	local ok = CallSuitNow()
-	btn.Text = ok and "Triggered Suit..." or "Char Not Ready"
+	btn.Text = ok and "Sending call suit..." or "Char Not Ready"
 	task.delay(1.1, function()
 		if btn and btn.Parent then btn.Text = "Call Suit (Armory + Chat)" end
 	end)
@@ -837,4 +874,4 @@ MakeToggle(VisualTab, "Anti AFK", Config.AntiAFK, function(v)
 end)
 
 SelectTab("Suit")
-print("[Blackhat Hub] Iron Man Simulator 2 Mobile + Character Fix Loaded!")
+print("[Blackhat Hub] Iron Man Simulator 2 ChatBox + Suit Fix Loaded!")
