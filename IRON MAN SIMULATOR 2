@@ -1,7 +1,7 @@
 --========================================================
--- BLACKHAT HUB | IRON MAN SIMULATOR 2 (1-25 SCALE + SUIT & HUD)
+-- BLACKHAT HUB | IRON MAN SIMULATOR 2 (MOBILE + SUIT FIX)
 -- Author: blackhat
--- Part 1 (Suit Caller, HUD Weapons, 1-25 Move, ESP & AFK)
+-- Part 1 (Character Safety, Suit Call, 1-25 Move & ESP)
 --========================================================
 
 local Players = game:GetService("Players")
@@ -26,7 +26,7 @@ local MASK_ASSET_ID = "139474306115384"
 
 local Config = {
 	AutoWeapons = false,
-	AutoFlySuit = false,
+	AutoCallOnSpawn = false,
 	Fly = false,
 	FlySpeed = 4,
 	SpeedHack = false,
@@ -47,9 +47,12 @@ local State = {
 
 local function GetChar()
 	local char = LocalPlayer.Character
-	if not char then return nil, nil, nil end
+	if not char or not char.Parent then return nil, nil, nil end
 	local hrp = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso")
 	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hrp or not hum or hum.Health <= 0 then
+		return char, hrp, hum
+	end
 	return char, hrp, hum
 end
 
@@ -79,71 +82,97 @@ local function GetFlySpeedValue()
 	return lvl * 18
 end
 
-local function SendChatMessage(msg)
-	local sent = false
+local function TrySendChat(msg)
+	local okAny = false
 	pcall(function()
 		if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
 			local channels = TextChatService:FindFirstChild("TextChannels")
 			if channels then
-				local general = channels:FindFirstChild("RBXGeneral") or channels:GetChildren()[1]
-				if general and general.SendAsync then
-					general:SendAsync(msg)
-					sent = true
+				for _, ch in ipairs(channels:GetChildren()) do
+					if ch.SendAsync then
+						pcall(function()
+							ch:SendAsync(msg)
+							okAny = true
+						end)
+					end
 				end
 			end
 		end
 	end)
-	if not sent then
-		pcall(function()
-			local sayReq = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
-			if sayReq and sayReq:FindFirstChild("SayMessageRequest") then
-				sayReq.SayMessageRequest:FireServer(msg, "All")
-				sent = true
-			end
-		end)
-	end
-	return sent
+	pcall(function()
+		local events = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
+		if events and events:FindFirstChild("SayMessageRequest") then
+			events.SayMessageRequest:FireServer(msg, "All")
+			okAny = true
+		end
+	end)
+	return okAny
 end
 
-local function FireHudButtonByKeywords(keywords)
+local function FireButtonSignal(btn)
+	if not btn or not btn:IsA("GuiButton") then return false end
+	local fired = false
+	pcall(function()
+		if firesignal then
+			pcall(function() firesignal(btn.MouseButton1Down) end)
+			pcall(function() firesignal(btn.MouseButton1Click) end)
+			pcall(function() firesignal(btn.Activated) end)
+			pcall(function() firesignal(btn.MouseButton1Up) end)
+			fired = true
+		end
+	end)
+	return fired
+end
+
+local function FireHudByKeywords(keywords, includeHidden)
 	local hubGui = PlayerGui:FindFirstChild("BLACKHAT_IM2_UI")
-	local triggered = false
+	local count = 0
 	for _, obj in ipairs(PlayerGui:GetDescendants()) do
-		if obj:IsA("GuiButton") and obj.Visible and obj.AbsoluteSize.Magnitude > 4 then
-			if not hubGui or not obj:IsDescendantOf(hubGui) then
-				local combined = string.lower(obj.Name .. " " .. (obj:IsA("TextButton") and obj.Text or ""))
-				for _, kw in ipairs(keywords) do
-					if string.find(combined, kw, 1, true) then
-						pcall(function()
-							if firesignal then
-								firesignal(obj.MouseButton1Down)
-								firesignal(obj.MouseButton1Click)
-								firesignal(obj.Activated)
-								firesignal(obj.MouseButton1Up)
+		if obj:IsA("GuiButton") then
+			if (includeHidden or obj.Visible) and obj.AbsoluteSize.Magnitude > 2 then
+				if not hubGui or not obj:IsDescendantOf(hubGui) then
+					local txt = ""
+					if obj:IsA("TextButton") then
+						txt = obj.Text or ""
+					end
+					local lbl = obj:FindFirstChildWhichIsA("TextLabel", true)
+					if lbl and lbl.Text then
+						txt = txt .. " " .. lbl.Text
+					end
+					local combined = string.lower(obj.Name .. " " .. txt)
+					for _, kw in ipairs(keywords) do
+						if string.find(combined, kw, 1, true) then
+							if FireButtonSignal(obj) then
+								count += 1
 							end
-						end)
-						triggered = true
+							break
+						end
 					end
 				end
 			end
 		end
 	end
-	return triggered
+	return count > 0
 end
 
-local function TriggerCallSuitSequence()
-	SendChatMessage("call suit")
-	task.delay(0.35, function()
-		FireHudButtonByKeywords({"call mark", "call suit", "suit"})
-	end)
+local function CallSuitNow()
+	local _, hrp, hum = GetChar()
+	if not hrp or not hum or hum.Health <= 0 then return false end
+
+	TrySendChat("call suit")
+	local hit = FireHudByKeywords({"call mark", "call suit", "equip", "summon"}, true)
+	if not hit then
+		FireHudByKeywords({"suit", "mark ", "armory"}, true)
+	end
+	return true
 end
 
-local function TriggerToggleMask()
-	return FireHudButtonByKeywords({"mask", "helmet", "visor"})
+local function ToggleMaskNow()
+	return FireHudByKeywords({"mask", "helmet", "visor"}, true)
 end
 
-local function TriggerEjectSuit()
-	return FireHudButtonByKeywords({"eject", "exit"})
+local function EjectSuitNow()
+	return FireHudByKeywords({"eject", "exit suit", "leave suit"}, true)
 end
 
 local function TriggerWeaponsStep()
@@ -151,7 +180,10 @@ local function TriggerWeaponsStep()
 	if now - State.LastWeaponTick < 0.14 then return end
 	State.LastWeaponTick = now
 
-	FireHudButtonByKeywords({"repulsor", "rocket", "power", "blast", "beam", "punch"})
+	local _, hrp, hum = GetChar()
+	if not hrp or not hum or hum.Health <= 0 then return end
+
+	FireHudByKeywords({"repulsor", "rocket", "power", "punch", "blast", "beam"}, false)
 
 	local char = LocalPlayer.Character
 	if char then
@@ -162,7 +194,7 @@ local function TriggerWeaponsStep()
 		end
 	end
 
-	if os.clock() - State.LastClick >= 0.12 then
+	if os.clock() - State.LastClick >= 0.14 then
 		State.LastClick = os.clock()
 		local vp = Camera.ViewportSize
 		local px, py = vp.X * 0.72, vp.Y * 0.62
@@ -190,8 +222,8 @@ end
 local function StartFly()
 	StopFly()
 	local _, hrp, hum = GetChar()
-	if not hrp then return end
-	if hum then pcall(function() hum.PlatformStand = true end) end
+	if not hrp or not hum or hum.Health <= 0 then return end
+	pcall(function() hum.PlatformStand = true end)
 
 	local bg = Instance.new("BodyGyro")
 	bg.Name = "BlackhatIM2Gyro"
@@ -242,7 +274,10 @@ end)
 
 RunService.Heartbeat:Connect(function()
 	local char, hrp, hum = GetChar()
-	if not char or not hrp then return end
+	if not char or not hrp or not hum or hum.Health <= 0 then
+		if State.BodyGyro or State.BodyVelocity then StopFly() end
+		return
+	end
 
 	if Config.Fly then
 		if not State.BodyGyro or not State.BodyVelocity or State.BodyGyro.Parent ~= hrp then
@@ -259,7 +294,7 @@ RunService.Heartbeat:Connect(function()
 			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
 			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0, 1, 0) end
 
-			if dir.Magnitude == 0 and hum and hum.MoveDirection.Magnitude > 0 then
+			if dir.Magnitude == 0 and hum.MoveDirection.Magnitude > 0 then
 				local flatLook = Vector3.new(camCF.LookVector.X, 0, camCF.LookVector.Z)
 				if flatLook.Magnitude > 0 then
 					flatLook = flatLook.Unit
@@ -270,7 +305,7 @@ RunService.Heartbeat:Connect(function()
 				end
 			end
 
-			if hum and hum.Jump then
+			if hum.Jump then
 				dir += Vector3.new(0, 1, 0)
 			end
 
@@ -398,17 +433,21 @@ task.spawn(function()
 	end
 end)
 
-LocalPlayer.CharacterAdded:Connect(function()
+LocalPlayer.CharacterAdded:Connect(function(newChar)
 	StopFly()
-	if Config.AutoFlySuit then
-		task.wait(1.2)
-		TriggerCallSuitSequence()
+	local hum = newChar:WaitForChild("Humanoid", 8)
+	if hum and Config.SpeedHack then
+		hum.WalkSpeed = GetWalkSpeedValue()
+	end
+	if Config.AutoCallOnSpawn then
+		task.wait(1.4)
+		CallSuitNow()
 	end
 end)
 --========================================================
--- BLACKHAT HUB | IRON MAN SIMULATOR 2 (1-25 SCALE + SUIT & HUD)
+-- BLACKHAT HUB | IRON MAN SIMULATOR 2 (MOBILE + SUIT FIX)
 -- Author: blackhat
--- Part 2 (Left Sidebar Scrollable Menu)
+-- Part 2 (Mobile-Compatible Left Sidebar Scroll UI)
 --========================================================
 
 local old = PlayerGui:FindFirstChild("BLACKHAT_IM2_UI")
@@ -420,6 +459,11 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.IgnoreGuiInset = true
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = PlayerGui
+
+local function BindMobileTap(btn, fn)
+	btn.MouseButton1Click:Connect(fn)
+	btn.TouchTap:Connect(fn)
+end
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
@@ -470,7 +514,7 @@ local TopSub = Instance.new("TextLabel")
 TopSub.Size = UDim2.new(1, -120, 0, 14)
 TopSub.Position = UDim2.fromOffset(57, 29)
 TopSub.BackgroundTransparency = 1
-TopSub.Text = "Suit Call • Repulsor/Rocket • 1-25 Speed/Fly"
+TopSub.Text = "Mobile Ready • Suit Call & 1-25 Speed/Fly"
 TopSub.TextColor3 = Color3.fromRGB(160, 168, 188)
 TopSub.TextSize = 10
 TopSub.Font = Enum.Font.GothamMedium
@@ -511,12 +555,12 @@ OpenImg.ScaleType = Enum.ScaleType.Crop
 OpenImg.Parent = OpenBtn
 ApplyImage(OpenImg, MASK_ASSET_ID)
 
-MinimizeBtn.MouseButton1Click:Connect(function()
+BindMobileTap(MinimizeBtn, function()
 	MainFrame.Visible = false
 	OpenBtn.Visible = true
 end)
 
-OpenBtn.MouseButton1Click:Connect(function()
+BindMobileTap(OpenBtn, function()
 	MainFrame.Visible = true
 	OpenBtn.Visible = false
 end)
@@ -621,7 +665,7 @@ local function CreateSideTab(name, label)
 	pad.PaddingRight = UDim.new(0, 8)
 	pad.Parent = scroll
 
-	tabBtn.MouseButton1Click:Connect(function()
+	BindMobileTap(tabBtn, function()
 		SelectTab(name)
 	end)
 
@@ -643,7 +687,7 @@ local function MakeToggle(parent, text, initialOn, callback)
 	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
 
 	local state = initialOn
-	btn.MouseButton1Click:Connect(function()
+	BindMobileTap(btn, function()
 		state = not state
 		btn.Text = text .. ": " .. (state and "ON" or "OFF")
 		btn.BackgroundColor3 = state and Color3.fromRGB(30, 155, 95) or Color3.fromRGB(36, 40, 52)
@@ -664,7 +708,7 @@ local function MakeActionButton(parent, text, onClick)
 	btn.Parent = parent
 	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
 
-	btn.MouseButton1Click:Connect(function()
+	BindMobileTap(btn, function()
 		onClick(btn)
 	end)
 	return btn
@@ -711,13 +755,13 @@ local function MakeStep1To25(parent, label, getVal, onChange)
 	minus.Parent = box
 	Instance.new("UICorner", minus).CornerRadius = UDim.new(0, 6)
 
-	plus.MouseButton1Click:Connect(function()
+	BindMobileTap(plus, function()
 		local nv = math.clamp(getVal() + 1, 1, 25)
 		onChange(nv)
 		txt.Text = label .. ": " .. tostring(nv) .. " / 25"
 	end)
 
-	minus.MouseButton1Click:Connect(function()
+	BindMobileTap(minus, function()
 		local nv = math.clamp(getVal() - 1, 1, 25)
 		onChange(nv)
 		txt.Text = label .. ": " .. tostring(nv) .. " / 25"
@@ -728,16 +772,16 @@ local SuitTab = CreateSideTab("Suit", "Iron Suit")
 local MoveTab = CreateSideTab("Move", "Move")
 local VisualTab = CreateSideTab("Visual", "Visual")
 
-MakeActionButton(SuitTab, "Call Suit (Chat + Armory)", function(btn)
-	TriggerCallSuitSequence()
-	btn.Text = "Calling Suit..."
+MakeActionButton(SuitTab, "Call Suit (Armory + Chat)", function(btn)
+	local ok = CallSuitNow()
+	btn.Text = ok and "Triggered Suit..." or "Char Not Ready"
 	task.delay(1.1, function()
-		if btn and btn.Parent then btn.Text = "Call Suit (Chat + Armory)" end
+		if btn and btn.Parent then btn.Text = "Call Suit (Armory + Chat)" end
 	end)
 end)
 
-MakeToggle(SuitTab, "Auto Call Suit on Spawn", Config.AutoFlySuit, function(v)
-	Config.AutoFlySuit = v
+MakeToggle(SuitTab, "Auto Call on Spawn", Config.AutoCallOnSpawn, function(v)
+	Config.AutoCallOnSpawn = v
 end)
 
 MakeToggle(SuitTab, "Auto Repulsor / Rocket / Hit", Config.AutoWeapons, function(v)
@@ -745,11 +789,11 @@ MakeToggle(SuitTab, "Auto Repulsor / Rocket / Hit", Config.AutoWeapons, function
 end)
 
 MakeActionButton(SuitTab, "Toggle Mask", function()
-	TriggerToggleMask()
+	ToggleMaskNow()
 end)
 
 MakeActionButton(SuitTab, "Eject Suit", function()
-	TriggerEjectSuit()
+	EjectSuitNow()
 end)
 
 MakeToggle(MoveTab, "Fly", Config.Fly, function(v)
@@ -793,4 +837,4 @@ MakeToggle(VisualTab, "Anti AFK", Config.AntiAFK, function(v)
 end)
 
 SelectTab("Suit")
-print("[Blackhat Hub] Iron Man Simulator 2 UI Loaded!")
+print("[Blackhat Hub] Iron Man Simulator 2 Mobile + Character Fix Loaded!")
